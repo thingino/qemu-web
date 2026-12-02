@@ -47,7 +47,10 @@ use in the tab.
 The page code is MIT licensed (see `LICENSE`). xterm.js is MIT (`vendor/`).
 
 QEMU is GPL-2.0-or-later. The binaries in `core/` are built from the thingino QEMU
-fork, https://github.com/gtxaspec/qemu, branch `card/wasm-tcg`. The WebAssembly TCG
+fork, https://github.com/gtxaspec/qemu, release tag `ingenic-0.7.37`. The WebAssembly support is part of the tree since
+0.7.36, and 0.7.37 fixes two stalls of the guest in the browser and under Node; the
+build is described in the section "Building for WebAssembly" of
+`contrib/ingenic/README.md`. The WebAssembly TCG
 backend in it is Kohei Tokunaga's "wasm: Add Wasm TCG backend based on wasm64" series
 (v4, qemu-devel, January 2026), ported to the fork.
 
