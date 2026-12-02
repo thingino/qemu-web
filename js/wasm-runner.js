@@ -6,8 +6,9 @@ export const enc = new TextEncoder();
 let m = null, pending = [], port = 1, post = null;
 
 function pump() {
-  // The UART FIFO takes only so many bytes; what it refuses waits. The call
-  // takes the big lock, so it must never run inside an output callback.
+  // The call queues the bytes and a bottom half of the main loop hands them to
+  // the UART, so it neither waits for the big lock nor blocks output; it takes
+  // at most what the queue (64 KB) has room for, and what it refuses waits here.
   if (!m || !pending.length) return;
   m.HEAPU8.set(enc.encode(`uart${port}\0`), Number(m._qemu_wasm_chr_idbuf()));
   while (pending.length) {
