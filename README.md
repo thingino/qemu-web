@@ -54,6 +54,59 @@ build is described in the section "Building for WebAssembly" of
 backend in it is Kohei Tokunaga's "wasm: Add Wasm TCG backend based on wasm64" series
 (v4, qemu-devel, January 2026), ported to the fork.
 
+## Using a local QEMU
+
+The page can drive a native QEMU on your own machine or LAN instead of the
+WebAssembly build: pick "Local server" as the backend. You get native speed, your own
+firmware images (listed by the server, or uploaded from the page), the Wi-Fi chip models,
+sensors and pin drives, and everything the page shows (console, GPIO, ISP) works as it
+does with the WebAssembly backend.
+
+1. Get `qemu-system-mipsel` from the fork's releases,
+   https://github.com/gtxaspec/qemu/releases (Linux, macOS and Windows builds).
+2. Start the server from this repository (Python 3, nothing to install):
+
+   ```
+   python3 tools/serve.py --api-only --qemu ./qemu-system-mipsel --images ~/firmware
+   ```
+
+   `--qemu` defaults to `qemu-system-mipsel` on `PATH`; `--images` (repeatable) names
+   directories of `.bin` images to offer in the page. To reach it from another machine,
+   add `--bind 0.0.0.0` (or `::`), and set a token: `--token auto` makes one and prints
+   it, `--token SECRET` uses yours. `--port` defaults to 8099.
+3. Open https://thingino.github.io/qemu-web/, choose "Local server", enter the address
+   the server printed (`host[:port]`, an IPv6 literal works too) and the token, and press
+   Connect. The address and token are remembered in that browser;
+   `?server=host:port` preselects the server.
+
+Without `--api-only` the server serves this page as well, at http://localhost:8099/,
+and the page then offers "Live (native)" on its own origin.
+
+Browsers: the public page is https and the server is plain http, which a browser only
+allows with the user's say-so. Chrome and Edge ask once for "local network access"
+for the site when you press Connect; allow it (it can be changed later under the lock icon,
+Site settings). Firefox and Safari do not offer that, so there the page only reaches
+`http://localhost` on the same machine; to use a LAN server from them, open the page
+from the same server (without `--api-only`) or from a copy of it over http.
+Headless Chrome needed no flag or policy for this.
+
+Security: the server runs QEMU for whoever may call it.
+
+- It listens on 127.0.0.1 unless told otherwise, and warns when it listens wider with
+  no token.
+- A request from a browser page is accepted only from an allowed origin:
+  https://thingino.github.io, https://qemu.thingino.com, any page on localhost, 127.0.0.1
+  or [::1], and what `--allow-origin ORIGIN` adds (repeatable). The answer names that
+  origin, never `*`. Requests with no `Origin` (curl, scripts) are accepted.
+- The `Host` header must be an IP address, `localhost`, a single-label or `.local` name,
+  or one given with `--allow-host`, which defeats DNS rebinding.
+- With a token, every `/api` request must carry it (header `X-Auth-Token`); it is
+  compared in constant time, each rejection is logged, and repeated failures from one
+  address are slowed from 200 ms up to 2 s.
+- There is one QEMU session, shared by everyone who connects. The token travels in
+  clear text over http; on an untrusted network use `--cert` and `--key` for https
+  (then the page needs the certificate trusted).
+
 ## Running it locally
 
 Any static server works, for example `python3 -m http.server`, then open
