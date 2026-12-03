@@ -13,6 +13,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 site = os.path.dirname(here)
 sys.path.insert(0, here)
 import native
+import security
 
 MAX_UPLOAD = 512 << 20
 PAGE_HIDDEN = ("/tools", "/.git", "/.github")
@@ -26,6 +27,11 @@ def parse_args(argv=None):
     ap.add_argument("--qemu", default="qemu-system-mipsel", help="qemu-system-mipsel binary (default: from PATH)")
     ap.add_argument("--images", action="append", metavar="DIR", default=[],
                     help="directory of firmware .bin images to offer in the page (repeatable; default: images/ in the checkout)")
+    ap.add_argument("--allow-origin", action="append", metavar="ORIGIN", default=[],
+                    help="also accept this page origin, e.g. https://qemu.example.org (repeatable)")
+    ap.add_argument("--allow-host", action="append", metavar="NAME", default=[],
+                    help="also accept this Host name (repeatable; IPs, localhost, single-label and .local names always pass)")
+    ap.add_argument("--token", metavar="TOKEN|auto", help="require this token (header X-Auth-Token) on every /api request; auto makes one")
     ap.add_argument("--cert", help="TLS certificate (PEM)")
     ap.add_argument("--key", help="TLS private key (PEM)")
     return ap.parse_args(argv)
@@ -34,6 +40,10 @@ def parse_args(argv=None):
 class Handler(http.server.SimpleHTTPRequestHandler):
     session = None
     api_only = False
+    origins = security.Origins()
+    hosts = security.Hosts()
+    auth = security.Auth()
+    cors = ()
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       ".wasm": "application/wasm", ".js": "text/javascript",
                       ".mjs": "text/javascript", ".json": "application/json"}
@@ -146,11 +156,55 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def is_api(self):
         return self.path.startswith("/api/")
 
+    def peer(self):
+        return self.client_address[0]
+
+    def guard(self, method):
+        """Host, Origin and token checks for one request; False once it has been answered."""
+        self.cors = ()
+        host = self.headers.get("Host")
+        if not self.hosts.ok(host):
+            security.log(f"refused {self.peer()}: Host {host!r} is not allowed; --allow-host adds one")
+            self.json({"error": "host not allowed"}, 421)
+            return False
+        if not self.is_api():
+            return True
+        verdict, origin = self.origins.decide(self.headers.get("Origin"))
+        if verdict == "absent":
+            self.cors = (("Access-Control-Allow-Origin", "*"),)
+        else:
+            # a refused origin gets its name echoed too, so the page can read the 403
+            # and say so; the request itself is still refused below
+            self.cors = (("Access-Control-Allow-Origin", origin), ("Vary", "Origin"))
+        self.cors += (("Access-Control-Allow-Private-Network", "true"),)
+        if method == "OPTIONS":
+            if verdict == "refused":
+                security.log(f"refused {self.peer()}: Origin {origin!r} is not allowed (preflight); --allow-origin adds one")
+            self.cors += (("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+                          ("Access-Control-Allow-Headers", "Content-Type, X-Auth-Token"),
+                          ("Access-Control-Max-Age", "600"))
+            self.send_response(204)
+            self.end_headers()
+            return False
+        if verdict == "refused":
+            security.log(f"refused {self.peer()}: Origin {origin!r} is not allowed; --allow-origin adds one")
+            self.json({"error": f"origin {origin} is not allowed by this server"}, 403)
+            return False
+        if not self.auth.check(self.headers.get("X-Auth-Token"), self.peer()):
+            self.json({"error": "invalid or missing token"}, 401)
+            return False
+        return True
+
     def page_hidden(self):
         path = urlparse(self.path).path
         return self.api_only or any(path == p or path.startswith(p + "/") for p in PAGE_HIDDEN)
 
+    def do_OPTIONS(self):
+        self.guard("OPTIONS")
+
     def do_GET(self):
+        if not self.guard("GET"):
+            return
         if self.is_api():
             return self.api("GET")
         if self.page_hidden():
@@ -158,6 +212,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_HEAD(self):
+        if not self.guard("HEAD"):
+            return
         if self.is_api():
             self.send_response(200)
             return self.end_headers()
@@ -166,6 +222,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_HEAD()
 
     def do_POST(self):
+        if not self.guard("POST"):
+            return
         if self.is_api():
             return self.api("POST")
         self.send_error(405)
@@ -181,6 +239,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Cache-Control", "no-store")
+        for k, v in self.cors:
+            self.send_header(k, v)
         super().end_headers()
 
 
@@ -197,6 +257,36 @@ def make_server(bind, port, handler):
     return Server((bind, port), handler)
 
 
+def lan_addresses(bind):
+    if bind not in ("0.0.0.0", "::"):
+        return [bind]
+    found = []
+    for fam, probe in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+        try:
+            with socket.socket(fam, socket.SOCK_DGRAM) as s:
+                s.connect((probe, 9))  # no packet is sent; the kernel picks the source address
+                found.append(s.getsockname()[0])
+        except OSError:
+            pass
+    return found or [bind]
+
+
+def announce(args, scheme, token, origins):
+    what = "API only" if args.api_only else "page and API"
+    print(f"qemu-web server ({what}), listening on {args.bind} port {args.port}")
+    print("Server address to enter in the page's \"Local server\" field:")
+    for a in lan_addresses(args.bind):
+        host = f"[{a}]" if ":" in a else a
+        print(f"  {host}:{args.port}")
+    if not args.api_only:
+        print(f"Page: {scheme}://localhost:{args.port}/")
+    if token:
+        print(f"Token: {token}" if args.token == "auto" else "Token: required (as given)")
+    elif args.bind not in ("127.0.0.1", "::1", "localhost"):
+        print("warning: listening beyond this machine with no token; anyone on the network can run QEMU here (--token auto)")
+    print(f"Allowed page origins: {origins.describe()}", flush=True)
+
+
 def main():
     args = parse_args()
     native.QEMU = args.qemu
@@ -205,7 +295,11 @@ def main():
         print(f"warning: {args.qemu} not found; Start will fail until --qemu points at a qemu-system-mipsel", file=sys.stderr)
 
     session = native.Session()
-    handler = type("Bound", (Handler,), {"session": session, "api_only": args.api_only})
+    token = security.make_token() if args.token == "auto" else args.token
+    handler = type("Bound", (Handler,), {"session": session, "api_only": args.api_only,
+                                         "origins": security.Origins(args.allow_origin),
+                                         "hosts": security.Hosts(args.allow_host),
+                                         "auth": security.Auth(token)})
     srv = make_server(args.bind, args.port, handler)
     scheme = "http"
     if args.cert:
@@ -213,7 +307,7 @@ def main():
         ctx.load_cert_chain(args.cert, args.key)
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
         scheme = "https"
-    print(f"{'API' if args.api_only else 'page and API'} on {scheme}://{args.bind}:{args.port}/", flush=True)
+    announce(args, scheme, token, handler.origins)
     try:
         srv.serve_forever()
     finally:
