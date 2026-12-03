@@ -19,6 +19,7 @@
       <option value="replay">Replay (recording)</option>
       <option value="native">Live (native)</option>
       <option value="wasm">WebAssembly QEMU</option>
+      <option value="remote">Local server</option>
     </select>
   </label>
   <button id="theme" type="button" title="Switch light or dark">Theme</button>
@@ -27,6 +28,13 @@
 <main>
   <section id="image" class="card">
     <h2>Image</h2>
+    <div class="row" id="srv-conn" hidden>
+      <label>Server <input id="srv-host" size="22" placeholder="host[:port], default port 8099" autocomplete="off" spellcheck="false" aria-label="Server address"></label>
+      <label>Token <input id="srv-token" type="password" size="14" placeholder="if the server set one" autocomplete="off" aria-label="Server token"></label>
+      <button id="srv-connect" type="button">Connect</button>
+      <span id="srv-state" class="badge" role="status" aria-live="polite">not connected</span>
+    </div>
+    <p id="srv-help" class="hint" hidden>Runs QEMU natively on your own machine or LAN: <code>python3 tools/serve.py --api-only</code>, see the README, "Using a local QEMU".</p>
     <div class="row">
       <input id="file" type="file" accept=".bin,.img,application/octet-stream">
       <input id="url" type="url" placeholder="or a URL (needs CORS)" aria-label="Image URL">

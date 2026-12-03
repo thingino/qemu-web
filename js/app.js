@@ -1,6 +1,6 @@
 import { ReplayBackend } from './backend.js';
 import { WasmBackend } from './wasm-backend.js';
-import { NativeBackend } from './native-backend.js';
+import { NativeBackend, normalizeServer, ServerError } from './native-backend.js';
 import { MACHINES, describeImage, fmtBytes, socFromText } from './imageinfo.js';
 import { STAGES, StageDetector, stripAnsi } from './stages.js';
 import { GpioModel, PinTable, PwmTable, Timeline, pwmText } from './gpio.js';
@@ -275,6 +275,12 @@ WasmBackend.available().then((ok) => {
 });
 const nativeOpt = [...$('backend').options].find((o) => o.value === 'native');
 let staticImages = null;
+// ?server=host[:port] preselects the Local server backend and connects
+const SERVER_PARAM = new URLSearchParams(location.search).get('server');
+let localImages = [];   // the same-origin server's images
+let remoteImages = [];  // the Local server's images
+let remoteOk = false;
+backends.remote = new NativeBackend('http://localhost:8099/api/');
 // GitHub release downloads send no CORS header, so firmware and master images come
 // through the web flasher's proxy; the newest QEMU test images are mirrored on the site.
 const FW_PROXY = 'https://thingino-dfu-fw.thingino.workers.dev/fw';
@@ -306,10 +312,25 @@ async function loadReleases() {
   if (!Object.keys(releases).length) { $('rel-label').hidden = true; $('srvimg').options[0].textContent = '(use the file above)'; return; }
   toast(`Found ${Object.keys(releases).length} releases`);
   for (const [tag, r] of Object.entries(releases)) $('release').add(new Option(`${r.label} (${r.images.length})`, tag));
-  $('rel-label').hidden = $('imgfilter').hidden = false;
   $('srv-label').firstChild.textContent = 'Image ';
-  showRelease();
+  syncLists();
   pickWasm();
+}
+function setSrvImages(list) {
+  const sel = $('srvimg');
+  sel.length = 1;
+  sel.options[0].textContent = '(use the file above)';
+  for (const i of list) sel.add(new Option(`${i.id} (${fmtBytes(i.size)})`, i.id));
+}
+// Which image list the current backend shows: the server's own for Local server,
+// otherwise the releases (static site) or the same-origin server's images
+function syncLists() {
+  const v = $('backend').value;
+  const releasesShown = v !== 'remote' && Object.keys(releases).length > 0;
+  $('rel-label').hidden = $('imgfilter').hidden = !releasesShown;
+  if (v === 'remote') { setSrvImages(remoteOk ? remoteImages : []); $('srv-label').hidden = !remoteOk; }
+  else if (releasesShown) { $('srv-label').hidden = v === 'replay'; showRelease(); }
+  else { setSrvImages(localImages); $('srv-label').hidden = v === 'replay' || !localImages.length; }
 }
 function showRelease() {
   const rel = releases[$('release').value];
@@ -325,6 +346,7 @@ $('release').onchange = showRelease;
 $('imgfilter').oninput = showRelease;
 // A static site (no server) opens on the WebAssembly backend once both checks are in
 function pickWasm() {
+  if (SERVER_PARAM || $('backend').value === 'remote') return;
   if (staticImages && backends.wasm && backend !== backends.wasm) { $('backend').value = 'wasm'; $('backend').dispatchEvent(new Event('change')); }
 }
 // The Pages build marks itself static: no server to probe (it would only 404)
@@ -337,7 +359,8 @@ const STATIC = 'static' in document.documentElement.dataset;
   }
   backends.native = new NativeBackend();
   bind();
-  for (const i of await NativeBackend.images()) $('srvimg').add(new Option(`${i.id} (${fmtBytes(i.size)})`, i.id));
+  localImages = await backends.native.images();
+  syncLists();
 });
 $('srvimg').onchange = (e) => {
   const hit = socFromText(e.target.value.split('/').pop().replace(/\.bin$/, ''));
@@ -400,14 +423,54 @@ function bind() {
   }
 }
 bind();
+
+// Local server: host[:port] and token, remembered in this browser
+$('srv-host').value = store.get('server.host') || '';
+$('srv-token').value = store.get('server.token') || '';
+function srvState(text, cls) { const b = $('srv-state'); b.textContent = b.title = text; b.className = 'badge ' + (cls || ''); }
+async function connectRemote() {
+  const base = normalizeServer($('srv-host').value);
+  const token = $('srv-token').value;
+  if (!base) { remoteOk = false; return srvState('enter the server address', 'bad'); }
+  srvState('connecting…', 'info');
+  $('srv-connect').disabled = true;
+  try {
+    const st = await NativeBackend.probe(base, token);
+    const old = backends.remote;
+    if (old.base !== base || old.token !== token) {
+      old.closeAll();
+      backends.remote = new NativeBackend(base, token);
+      if (backend === old) backend = backends.remote;
+      bind();
+    }
+    remoteOk = true;
+    store.set('server.host', $('srv-host').value.trim());
+    store.set('server.token', token);
+    srvState('connected (' + st.state + ')', 'ok');
+    if (backend === backends.remote) $('st-msg').textContent = '-';
+    try { remoteImages = await backends.remote.images(); } catch (e) { remoteImages = []; toast('Could not list the server\'s images: ' + e.message); }
+    syncLists();
+  } catch (e) {
+    remoteOk = false;
+    srvState(e instanceof ServerError ? { network: 'unreachable', origin: 'origin refused', token: 'token refused', host: 'host refused' }[e.kind] || 'failed' : 'failed', 'bad');
+    $('st-msg').textContent = e.message;
+    toast(e.message);
+    syncLists();
+  } finally { $('srv-connect').disabled = false; }
+}
+$('srv-connect').onclick = connectRemote;
+for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') connectRemote(); });
+for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('input', () => { remoteOk = false; srvState('not connected'); syncLists(); });
 $('backend').onchange = (e) => {
   backend.stop(true);
+  $('srv-conn').hidden = $('srv-help').hidden = e.target.value !== 'remote';
   $('srv-label').hidden = e.target.value === 'replay';
   $('rec-label').hidden = e.target.value !== 'replay';
   $('speed-label').hidden = e.target.value !== 'replay';
   $('hw-row').hidden = e.target.value === 'replay';
   backend = backends[e.target.value];
   setState('idle');
+  syncLists();
 };
 term.onData((d) => backend.uartWrite(textEnc.encode(d)));
 
@@ -423,7 +486,8 @@ function clearRun() {
 }
 $('start').onclick = async () => {
   const mode = $('backend').value;
-  const serverImage = mode === 'native' ? $('srvimg').value : '';
+  if (mode === 'remote' && !remoteOk) return toast('Connect to a server first');
+  const serverImage = mode === 'native' || mode === 'remote' ? $('srvimg').value : '';
   const wantServer = $('srvimg').value && !image;
   if (mode === 'wasm' && wantServer) {
     try {
@@ -454,7 +518,14 @@ $('stop').onclick = () => backend.stop();
 $('reset').onclick = () => { clearRun(); backend.reset(); };
 showStage();
 setState('idle');
+let ready = Promise.resolve();
+if (SERVER_PARAM) {
+  $('srv-host').value = SERVER_PARAM;
+  $('backend').value = 'remote';
+  $('backend').dispatchEvent(new Event('change'));
+  ready = connectRemote();
+}
 if (new URLSearchParams(location.search).has('autostart')) {
   if (new URLSearchParams(location.search).get('speed')) $('speed').value = new URLSearchParams(location.search).get('speed');
-  setTimeout(() => $('start').click(), 300);
+  setTimeout(() => ready.then(() => $('start').click()), 300);
 }

@@ -1,28 +1,100 @@
 import { Backend } from './backend.js';
 
-// Talks to tools/serve.py's /api (a native QEMU on the server): SSE for the
-// UART, pin (GPIO, timer unit, PWM) and ISP trace streams, POSTs for keystrokes, reset and pin drives.
+export const DEFAULT_PORT = 8099;
+
+// Accept host, host:port, an IPv6 literal, or http(s)://host[:port]; returns the
+// api/ base URL. A bare host gets DEFAULT_PORT.
+export function normalizeServer(input) {
+  let v = (input || '').trim().replace(/^ws(s?):\/\//, 'http$1://').replace(/\/+$/, '').replace(/\/api$/, '');
+  if (!v) return '';
+  if (!/^https?:\/\//.test(v)) {
+    // two or more colons is an unbracketed IPv6 literal (a port needs [addr]:port)
+    if (v.indexOf(':') !== v.lastIndexOf(':') && v[0] !== '[') v = '[' + v + ']';
+    v = 'http://' + v;
+    const u = new URL(v);
+    if (!u.port) u.port = DEFAULT_PORT;
+    return u.origin + '/api/';
+  }
+  return new URL(v).origin + '/api/';
+}
+
+const isLoopback = (h) => h === 'localhost' || h === '[::1]' || /^127\./.test(h);
+
+// What went wrong reaching a server, in words that say what to do
+export class ServerError extends Error {
+  constructor(kind, message) { super(message); this.kind = kind; }
+}
+
+function failure(r, hadToken, err) {
+  if (!r) {
+    const https = location.protocol === 'https:';
+    return new ServerError('network', 'Could not reach the server (' + (err?.message || 'network error') + '). Check that it is running'
+      + ' and, for another machine, started with --bind 0.0.0.0 and not blocked by a firewall.'
+      + (https ? ' This page is https, so the browser must allow it to reach a plain http server: Chrome and Edge ask once for "local network access" (allow it; it can be changed under the lock icon, Site settings); Firefox and Safari only allow http://localhost on this same machine.' : '')
+      + ' If the server is up, it may refuse this page\'s origin (' + location.origin + '): start it with --allow-origin ' + location.origin + '.');
+  }
+  if (r.status === 403) return new ServerError('origin', 'The server refuses this page\'s origin (' + location.origin + '). Start it with --allow-origin ' + location.origin + '.');
+  if (r.status === 401) return new ServerError('token', hadToken ? 'The server refused the token.' : 'The server needs a token: enter the one it printed at start.');
+  if (r.status === 421) return new ServerError('host', 'The server refuses that host name; use its IP address or start it with --allow-host NAME.');
+  return new ServerError('http', 'The server answered HTTP ' + r.status + '.');
+}
+
+// Talks to tools/serve.py's /api (a native QEMU): fetch streams for the UART, pin (GPIO,
+// timer unit, PWM) and ISP trace output, POSTs for keystrokes, reset and pin drives.
+// base is a relative path on the page's own origin ('api/') or the absolute URL of a
+// server elsewhere. fetch() rather than EventSource or WebSocket: it can carry the
+// token header, and with targetAddressSpace Chrome lets an https page reach a plain
+// http LAN server after a one-time permission.
 export class NativeBackend extends Backend {
-  constructor(base = 'api/') {
+  constructor(base = 'api/', token = '') {
     super();
     this.base = base;
-    this.es = [];
+    this.token = token;
+    const u = new URL(base, location.href);
+    this.cross = u.origin !== location.origin;
+    // 'local' is the LAN; loopback needs no declaration (it is a secure context already)
+    this.space = this.cross && !isLoopback(u.hostname) ? 'local' : '';
+    this.aborts = [];
     this.poll = null;
+    this.misses = 0;
     this.q = Promise.resolve();
+  }
+
+  static request(base, token, path, init = {}) {
+    return new NativeBackend(base, token).req(path, init);
+  }
+
+  req(path, init = {}) {
+    const o = { ...init, headers: { ...init.headers }, cache: 'no-store' };
+    if (this.token) o.headers['X-Auth-Token'] = this.token;
+    if (this.space) o.targetAddressSpace = this.space;
+    return fetch(this.base + path, o);
+  }
+
+  // The server's status, or a ServerError saying why not
+  static async probe(base, token = '') {
+    let r;
+    try { r = await NativeBackend.request(base, token, 'status'); } catch (e) { throw failure(null, !!token, e); }
+    if (!r.ok) throw failure(r, !!token);
+    return r.json();
   }
 
   static async available(base = 'api/') {
     try { return (await fetch(base + 'status')).ok; } catch { return false; }
   }
 
-  static async images(base = 'api/') {
-    return (await fetch(base + 'images')).json();
+  async images() {
+    const r = await this.req('images');
+    if (!r.ok) throw failure(r, !!this.token);
+    return r.json();
   }
 
   async post(path, body, type = 'application/octet-stream') {
-    const r = await fetch(this.base + path, { method: 'POST', body, headers: { 'Content-Type': type } });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    let r;
+    try { r = await this.req(path, { method: 'POST', body, headers: { 'Content-Type': type } }); } catch (e) { throw failure(null, !!this.token, e); }
+    let j = {};
+    try { j = await r.json(); } catch { /* no JSON body */ }
+    if (!r.ok) throw r.status === 401 || r.status === 403 || r.status === 421 ? failure(r, !!this.token) : new Error(j.error || 'HTTP ' + r.status);
     return j;
   }
 
@@ -30,6 +102,7 @@ export class NativeBackend extends Backend {
   async start(image, machine, options = {}) {
     this.closeAll();
     this.status('starting', { message: 'starting QEMU on the server' });
+    this.misses = 0;
     const sensor = options.sensor ? { sensor: options.sensor.model, bus: options.sensor.bus } : {};
     if (options.bootPins) sensor.bootpins = options.bootPins;
     if (options.isp) sensor.isp = '1';
@@ -52,18 +125,48 @@ export class NativeBackend extends Backend {
     this.refresh(st);
   }
 
-  open(name, onData) {
-    const es = new EventSource(this.base + name);
-    es.onmessage = (e) => onData(e.data);
-    es.addEventListener('end', () => es.close());
-    es.onerror = () => { if (es.readyState === EventSource.CLOSED) es.close(); };
-    this.es.push(es);
+  // Follows one server-sent-events stream with fetch: data lines of an event are joined
+  // with newlines, and the event "end" closes it.
+  async open(name, onData) {
+    const ac = new AbortController();
+    this.aborts.push(ac);
+    try {
+      const r = await this.req(name, { signal: ac.signal });
+      if (!r.ok) return;
+      const rd = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '', ev = '', data = [];
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) return;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).replace(/\r$/, '');
+          buf = buf.slice(nl + 1);
+          if (line === '') {
+            if (ev === 'end') { ac.abort(); return; }
+            if (data.length) onData(data.join('\n'));
+            ev = ''; data = [];
+          } else if (line.startsWith('data:')) data.push(line.slice(line[5] === ' ' ? 6 : 5));
+          else if (line.startsWith('event:')) ev = line.slice(line[6] === ' ' ? 7 : 6);
+        }
+      }
+    } catch { /* aborted or the connection dropped */ }
   }
 
   async refresh(st) {
     try {
-      st ||= await (await fetch(this.base + 'status')).json();
-    } catch { return; }
+      if (!st) {
+        const r = await this.req('status');
+        if (!r.ok) throw failure(r, !!this.token);
+        st = await r.json();
+      }
+      this.misses = 0;
+    } catch (e) {
+      if (++this.misses === 4) this.status('error', { message: 'lost the server: ' + e.message });
+      return;
+    }
     if (st.state === 'error') this.status('error', { message: st.error });
     else this.status(st.state, { guestNs: st.guestNs, message: st.state === 'running' ? 'native QEMU, pid ' + st.pid + ' (guest time is wall time since start)' : st.state });
     if (st.state === 'error' || st.state === 'stopped') this.closeStreams();
@@ -71,13 +174,15 @@ export class NativeBackend extends Backend {
 
   closeStreams() {
     clearInterval(this.poll); this.poll = null;
-    setTimeout(() => { for (const e of this.es) e.close(); this.es = []; }, 1000);
+    const old = this.aborts;
+    this.aborts = [];
+    setTimeout(() => { for (const a of old) a.abort(); }, 1000);
   }
 
   closeAll() {
     clearInterval(this.poll); this.poll = null;
-    for (const e of this.es) e.close();
-    this.es = [];
+    for (const a of this.aborts) a.abort();
+    this.aborts = [];
   }
 
   stop(quiet) {
