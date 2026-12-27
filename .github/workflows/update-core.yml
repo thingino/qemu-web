@@ -1,0 +1,149 @@
+name: Update core
+
+# Follows the releases of gtxaspec/qemu: fetches the newest one's WebAssembly bundle
+# into core/, boots it in headless Chrome beside the core on main, and opens (or
+# updates) one pull request, auto/core, with the numbers. A failed test leaves the
+# job red and opens nothing. Merging the pull request deploys the site (pages.yml).
+#
+# Needs the repository setting Settings > Actions > General > "Allow GitHub Actions
+# to create and approve pull requests" (and the same in the organization's settings
+# if it restricts them there).
+#
+# The token is given only to the steps that call gh or push; the packages and the
+# core under test run without it.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag of gtxaspec/qemu (empty: the newest)"
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: update-core
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      TAG: ${{ inputs.tag }}
+      IMAGES: themactep/thingino-firmware
+      BRANCH: auto/core
+    steps:
+      - name: Checkout
+        run: |
+          git clone --depth 1 --single-branch --no-tags --branch "$GITHUB_REF_NAME" \
+            "https://github.com/$GITHUB_REPOSITORY" .
+          cp -a core ../core-base
+
+      - name: Fetch the core
+        id: upd
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$TAG" in *[!A-Za-z0-9._-]*) echo "bad tag"; exit 1;; esac
+          rc=0
+          python3 tools/update-core.py ${TAG:+--tag "$TAG"} || rc=$?
+          if [ "$rc" = 3 ] && [ -z "$TAG" ]; then
+            echo "::warning::the newest release has no WebAssembly bundle yet: nothing to do"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Close a pull request that main has overtaken
+        if: steps.upd.outputs.changed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          [ -z "$n" ] || gh pr close "$n" --delete-branch \
+            --comment "main already has the newest core."
+
+      - name: Fetch the test images
+        if: steps.upd.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir ../img
+          # a camera image (the newest firmware release) and the QEMU test image, which uses audio
+          tag=$(gh release list -R "$IMAGES" -L 50 --json tagName,createdAt \
+                --jq '[.[] | select(.tagName | startswith("firmware-"))] | sort_by(.createdAt) | last | .tagName')
+          test -n "$tag"
+          gh release download "$tag" -R "$IMAGES" -D ../img \
+            --pattern thingino-teacup_t31x.bin --pattern thingino-teacup_t31x.bin.sha256sum
+          sum=$(grep -o '^[0-9a-f]\{64\}' ../img/thingino-teacup_t31x.bin.sha256sum | head -1)
+          echo "$sum  ../img/thingino-teacup_t31x.bin" | sha256sum -c
+          tag=$(gh release list -R "$IMAGES" -L 50 --json tagName,createdAt \
+                --jq '[.[] | select(.tagName | startswith("qemu-images-"))] | sort_by(.createdAt) | last | .tagName')
+          test -n "$tag"
+          gh release download "$tag" -R "$IMAGES" -D ../img --pattern thingino-qemu_t31x.bin --pattern SHA256SUMS
+          (cd ../img && sha256sum -c --ignore-missing SHA256SUMS)
+
+      - name: Smoke test, old core against new
+        if: steps.upd.outputs.changed == 'true'
+        working-directory: tests/smoke
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          CHROME_PATH=/usr/bin/google-chrome node smoke.mjs --image ../../../img/thingino-teacup_t31x.bin \
+            --core "main=../../../core-base" --core "new=../../core" \
+            --json ../../../smoke.json --md ../../../smoke.md
+
+      - name: Smoke test, the new core with audio
+        if: steps.upd.outputs.changed == 'true'
+        working-directory: tests/smoke
+        run: |
+          CHROME_PATH=/usr/bin/google-chrome node smoke.mjs --image ../../../img/thingino-qemu_t31x.bin \
+            --core "new=../../core" --hang 300 \
+            --json ../../../smoke-audio.json --md ../../../smoke-audio.md
+
+      - name: Test numbers
+        if: always() && steps.upd.outputs.changed == 'true'
+        run: |
+          cat ../smoke.md ../smoke-audio.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Open or update the pull request
+        if: steps.upd.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: ${{ steps.upd.outputs.tag }}
+          OLD: ${{ steps.upd.outputs.old }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git add core/VERSION core/qemu-system-mipsel.js core/qemu-system-mipsel.wasm
+          git commit -q -m "core: $NEW" -m "From the release's qemu-system-mipsel-wasm64.tar.gz, sha256 checked."
+          {
+            echo "Core $OLD -> $NEW, from https://github.com/gtxaspec/qemu/releases/tag/$NEW"
+            echo
+            echo "Booted in headless Chrome on one runner, the core on main first, then this one:"
+            echo
+            cat ../smoke.md
+            echo
+            echo "The new core with an image that uses audio:"
+            echo
+            cat ../smoke-audio.md
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Merging deploys the site."
+          } > ../body.md
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=$auth" push --force origin "$BRANCH"
+          n=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh pr edit "$n" --title "core: $NEW" --body-file ../body.md
+          else
+            gh pr create --base "$GITHUB_REF_NAME" --head "$BRANCH" --title "core: $NEW" --body-file ../body.md
+          fi

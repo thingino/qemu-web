@@ -47,12 +47,24 @@ use in the tab.
 The page code is MIT licensed (see `LICENSE`). xterm.js is MIT (`vendor/`).
 
 QEMU is GPL-2.0-or-later. The binaries in `core/` are built from the thingino QEMU
-fork, https://github.com/gtxaspec/qemu, release tag `ingenic-0.7.37`. The WebAssembly support is part of the tree since
-0.7.36, and 0.7.37 fixes two stalls of the guest in the browser and under Node; the
-build is described in the section "Building for WebAssembly" of
-`contrib/ingenic/README.md`. The WebAssembly TCG
+fork, https://github.com/gtxaspec/qemu, at the release tag recorded in `core/VERSION`
+(the page's footer links that tag's source). The build is described in the section
+"Building for WebAssembly" of the fork's `contrib/ingenic/README.md`. The WebAssembly TCG
 backend in it is Kohei Tokunaga's "wasm: Add Wasm TCG backend based on wasm64" series
 (v4, qemu-devel, January 2026), ported to the fork.
+
+## Keeping the core current
+
+The fork's release workflow attaches `qemu-system-mipsel-wasm64.tar.gz` to each release.
+`tools/update-core.py` (Python 3 and `gh`) fetches the newest release's, or the one named
+by `--tag`, checks the sha256 of the files against the bundle's `SHA256SUMS`, puts the
+`.js` and `.wasm` into `core/` and records the tag and both hashes in `core/VERSION`. It
+changes nothing when the core is current, and exits 3 when the release has no bundle.
+
+The `Update core` workflow runs it every day (or by hand, with an optional tag), boots
+the old and the new core in headless Chrome (`tests/smoke/`: the page as served here, an
+image to its login prompt, keys typed while the console is printing) and opens one pull request
+with the numbers. Merging it deploys the site.
 
 ## Using a local QEMU
 
