@@ -278,8 +278,8 @@ const backends = { replay: new ReplayBackend() };
 let backend = backends.replay;
 const wasmOpt = [...$('backend').options].find((o) => o.value === 'wasm');
 WasmBackend.available().then((ok) => {
-  if (ok) { backends.wasm = new WasmBackend(); setTimeout(() => pickWasm()); }
-  else { wasmOpt.disabled = true; wasmOpt.textContent += self.crossOriginIsolated ? ' (no module in core/)' : ' (needs an isolated page)'; }
+  if (ok) { backends.wasm = new WasmBackend(); wasmOpt.disabled = false; setTimeout(() => pickWasm()); }
+  else { wasmOpt.textContent += self.crossOriginIsolated ? ' (no module in core/)' : ' (needs an isolated page)'; }
   bind();
 });
 const nativeOpt = [...$('backend').options].find((o) => o.value === 'native');
