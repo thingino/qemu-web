@@ -30,7 +30,10 @@ export async function run(data, send) {
     // The T31's console is its second serial port; other SoCs may speak on
     // either, so they get both and the first to speak is the console.
     const both = data.machine !== 'ingenic-t31';
-    const args = ['-M', data.machine, '-display', 'none', '-monitor', 'none',
+    // No host audio: the guest's audio still runs (DMA, timing), only silent. The
+    // build's default backend is SDL, whose audio code fails in the thread QEMU's
+    // audio runs in and ends the guest's console.
+    const args = ['-M', data.machine, '-audio', 'none', '-display', 'none', '-monitor', 'none',
       '-drive', 'file=/flash.bin,format=raw,if=none,id=flash0,file.locking=off'];
     if (both) args.push('-chardev', 'file,id=uart0,path=/dev/uart0out', '-serial', 'chardev:uart0');
     else args.push('-serial', 'null');
