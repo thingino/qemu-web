@@ -6,6 +6,7 @@ import { STAGES, StageDetector, stripAnsi } from './stages.js';
 import { GpioModel, PinTable, PwmTable, Timeline, pwmText } from './gpio.js';
 import { IspModel, IspPanel } from './isp.js';
 import { TextRing, pinsVcd, ispVcd, saveText } from './vcd.js';
+import { ScreenPanel } from './screen.js';
 
 const $ = (id) => document.getElementById(id);
 // Messages show in the header; between messages it says whether the page is
@@ -174,6 +175,7 @@ const SENSORS = 'cv2003 cv2005 cv8001 gc1084 gc2023 gc2053 gc2063 gc2083 gc3003a
 const PART_SENSOR = { t10n: ['jxh42', 'i2c0'], t20x: ['jxf22', 'i2c0'], t21n: ['sc2232h', 'i2c0'], t23n: ['sc2336', 'i2c0'],
   t30x: ['sc4236', 'i2c0'], t31x: ['gc2053', 'i2c0'], t32nq: ['cv8001', 'i2c0'], t40nn: ['imx307', 'i2c1'], t41nq: ['gc4023', 'i2c0'] };
 $('sensor').innerHTML = '<option value="">none</option>' + SENSORS.map((s) => `<option>${s}</option>`).join('');
+$('sensor2').innerHTML = $('sensor').innerHTML;
 // Wi-Fi chips the fork models, with the names thingino's camera configs use for them
 const WIFI = [
   ['atbm6031', 'sdio', 'atbm6031 atbm6031x'], ['atbm6041', 'sdio', 'atbm6041'], ['atbm6441', 'sdio', 'atbm6441'],
@@ -404,6 +406,7 @@ function setState(state) {
 }
 function onStatus(s) {
   setState(s.state);
+  screenSync(s.state, s.tap);
   if (s.message !== undefined) $('st-msg').textContent = s.message || '-';
   if (s.guestNs !== undefined) {
     $('st-time').textContent = (s.guestNs / 1e9).toFixed(3) + ' s';
@@ -456,7 +459,7 @@ async function connectRemote() {
     store.set('server.host', $('srv-host').value.trim());
     store.set('server.token', token);
     srvState('connected (' + st.state + ')', 'ok');
-    if (backend === backends.remote) $('st-msg').textContent = '-';
+    if (backend === backends.remote) { $('st-msg').textContent = '-'; loadScenes(); screenSync(); }
     try { remoteImages = await backends.remote.images(); } catch (e) { remoteImages = []; toast('Could not list the server\'s images: ' + e.message); }
     syncLists();
   } catch (e) {
@@ -470,10 +473,26 @@ async function connectRemote() {
 $('srv-connect').onclick = connectRemote;
 for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') connectRemote(); });
 for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('input', () => { remoteOk = false; srvState('not connected'); syncLists(); });
+// The Screen tab works with a native QEMU behind a server: Local server, or the page's own server
+const screenPanel = new ScreenPanel({ toggle: $('scr-toggle'), body: $('scr-body'), src: $('scr-src'), fps: $('scr-fps'), width: $('scr-w'),
+  still: $('scr-still'), canvas: $('scr-canvas'), note: $('scr-note'), info: $('scr-info') }, store);
+let lastState = 'idle', lastTap = true;
+function screenSync(state = lastState, tap = lastTap) {
+  lastState = state; if (tap !== undefined) lastTap = tap;
+  const mode = $('backend').value;
+  screenPanel.configure({ backend: mode === 'remote' || mode === 'native' ? backend : null, mode, state, tap: lastTap });
+}
+async function loadScenes() {
+  const sel = $('scene');
+  sel.length = 1;
+  if (typeof backend.scenes !== 'function') return;
+  try { for (const sc of await backend.scenes()) sel.add(new Option(`${sc.id} (${fmtBytes(sc.size)})`, sc.id)); } catch { /* no scenes */ }
+}
 $('backend').onchange = (e) => {
   // a backend that is not there (yet) cannot be picked, by script either: keep the current one
   if (!backends[e.target.value]) { e.target.value = Object.keys(backends).find((k) => backends[k] === backend) || 'replay'; return; }
   backend.stop(true);
+  $('srv-row').hidden = e.target.value !== 'remote' && e.target.value !== 'native';
   $('srv-conn').hidden = $('srv-help').hidden = e.target.value !== 'remote';
   $('srv-label').hidden = e.target.value === 'replay';
   $('rec-label').hidden = e.target.value !== 'replay';
@@ -481,6 +500,9 @@ $('backend').onchange = (e) => {
   $('hw-row').hidden = e.target.value === 'replay';
   backend = backends[e.target.value];
   setState('idle');
+  lastTap = true;
+  screenSync('idle');
+  loadScenes();
   syncLists();
 };
 term.onData((d) => backend.uartWrite(textEnc.encode(d)));
@@ -518,6 +540,8 @@ $('start').onclick = async () => {
       serverImage, name: image?.info.name,
       sensor: $('sensor').value ? { model: $('sensor').value, bus: $('sensor-bus').value } : null,
       wifi: wifiOption(), isp: $('isp-on').checked,
+      tap: $('scr-tap').checked, scene: $('scene').value, info: $('info-on').checked,
+      sensor2: $('sensor2').value ? { model: $('sensor2').value, bus: $('sensor2-bus').value } : null,
       bootrom: bootrom?.bytes ?? null, bootPins: bootrom ? $('boot-src').value : '',
     });
   } catch (err) {

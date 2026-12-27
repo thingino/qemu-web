@@ -61,6 +61,13 @@
       <label id="boot-src-label" hidden>Boot from <select id="boot-src"><option value="0xfffffffd">SPI flash</option><option value="0xfffffffc">SD card</option><option value="0xffffffff">USB</option></select></label>
       <button id="bootrom-clear" type="button" hidden>Clear bootrom</button>
     </div>
+    <div class="row" id="srv-row" hidden>
+      <label class="chk" title="Lets the Screen tab show the camera's picture and the display output. Takes effect at the next Start; costs the guest nothing while the tab is closed."><input id="scr-tap" type="checkbox" checked> Screen tap</label>
+      <label>Scene <select id="scene" title="A video the sensor sees instead of the test bars (a .y4m file in a directory the server was given with --scenes)"><option value="">test bars</option></select></label>
+      <label class="chk" title="Writes the SoC, sensor, size, frame rate and exposure over the sensor's picture"><input id="info-on" type="checkbox"> Info text</label>
+      <label>Sensor 2 <select id="sensor2" title="A second sensor, for the parts with two video inputs"></select></label>
+      <label>Bus <select id="sensor2-bus"><option>i2c1</option><option>i2c0</option><option>i2c2</option></select></label>
+    </div>
     <dl id="info"><dt>Image</dt><dd>none loaded</dd></dl>
   </section>
 
@@ -79,6 +86,21 @@
       <dt>Note</dt><dd id="st-msg">-</dd>
     </dl>
     <ol id="stages"></ol>
+  </section>
+
+  <section id="screen" class="card">
+    <div class="card-head">
+      <h2>Screen</h2><span class="grow"></span>
+      <label>Source <select id="scr-src" aria-label="Picture source" disabled></select></label>
+      <label>Rate <select id="scr-fps" aria-label="Frames a second"><option value="5">5/s</option><option value="10">10/s</option><option value="12" selected>12/s</option><option value="15">15/s</option><option value="20">20/s</option></select></label>
+      <label>Up to <select id="scr-w" aria-label="Width the server scales the picture down to, at most"><option value="640">640 wide</option><option value="960">960 wide</option><option value="1280" selected>1280 wide</option><option value="1920">1920 wide</option></select></label>
+      <button id="scr-still" type="button" disabled title="Save the picture shown as a PNG">Still</button>
+      <button id="scr-toggle" type="button" aria-expanded="false" aria-controls="scr-body">Show</button>
+    </div>
+    <div id="scr-body" hidden>
+      <div id="scr-view"><canvas id="scr-canvas" width="16" height="9" hidden></canvas><p id="scr-note"></p></div>
+      <p id="scr-info" class="dim"></p>
+    </div>
   </section>
 
   <section id="console" class="card">

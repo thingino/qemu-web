@@ -89,6 +89,26 @@ export class NativeBackend extends Backend {
     return r.json();
   }
 
+  async scenes() {
+    const r = await this.req('scenes');
+    return r.ok ? r.json() : [];
+  }
+
+  // What the Screen tab can show now; null when the server does not know the Screen API
+  async screenSources(signal) {
+    const r = await this.req('screen/sources', { signal });
+    if (r.status === 404) return null;
+    if (!r.ok) throw failure(r, !!this.token);
+    return r.json();
+  }
+
+  // A stream of frames (see tools/screen.py for the 22-byte frame header)
+  async screenStream(src, width, fps, signal) {
+    const r = await this.req('screen/stream?' + new URLSearchParams({ src, w: width, fps }), { signal });
+    if (!r.ok) throw failure(r, !!this.token);
+    return r.body.getReader();
+  }
+
   async post(path, body, type = 'application/octet-stream') {
     let r;
     try { r = await this.req(path, { method: 'POST', body, headers: { 'Content-Type': type } }); } catch (e) { throw failure(null, !!this.token, e); }
@@ -106,6 +126,10 @@ export class NativeBackend extends Backend {
     const sensor = options.sensor ? { sensor: options.sensor.model, bus: options.sensor.bus } : {};
     if (options.bootPins) sensor.bootpins = options.bootPins;
     if (options.isp) sensor.isp = '1';
+    sensor.tap = options.tap ? '1' : '0';
+    if (options.scene) sensor.scene = options.scene;
+    if (options.info) sensor.info = '1';
+    if (options.sensor2) Object.assign(sensor, { sensor2: options.sensor2.model, bus2: options.sensor2.bus });
     if (options.wifi) Object.assign(sensor, { wifi: options.wifi.chip, ssid: options.wifi.ssid, psk: options.wifi.psk });
     await this.post('bootrom', options.bootrom || new Uint8Array(0));
     const qs = new URLSearchParams({ machine, variant: options.variant || '', name: options.name || 'upload.bin', ...sensor });
@@ -168,7 +192,7 @@ export class NativeBackend extends Backend {
       return;
     }
     if (st.state === 'error') this.status('error', { message: st.error });
-    else this.status(st.state, { guestNs: st.guestNs, message: st.state === 'running' ? 'native QEMU, pid ' + st.pid + ' (guest time is wall time since start)' : st.state });
+    else this.status(st.state, { tap: !!st.tap, guestNs: st.guestNs, message: st.state === 'running' ? 'native QEMU, pid ' + st.pid + ' (guest time is wall time since start)' : st.state });
     if (st.state === 'error' || st.state === 'stopped') this.closeStreams();
   }
 

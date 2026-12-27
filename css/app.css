@@ -34,8 +34,8 @@ h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing
 .badge.info { color: var(--accent); border-color: var(--accent); }
 #msg { min-width: 0; max-width: 60ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 main { display: grid; gap: 12px; padding: 12px 16px; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  grid-template-areas: "image controls" "console gpio" "timeline timeline" "isp isp"; }
-#image { grid-area: image; } #controls { grid-area: controls; } #console { grid-area: console; }
+  grid-template-areas: "image controls" "screen screen" "console gpio" "timeline timeline" "isp isp"; }
+#screen { grid-area: screen; } #image { grid-area: image; } #controls { grid-area: controls; } #console { grid-area: console; }
 #gpio { grid-area: gpio; display: flex; flex-direction: column; } #timeline { grid-area: timeline; } #isp { grid-area: isp; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
 .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -103,7 +103,7 @@ dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
 #isp-notes { margin: 8px 0 0; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 #tl-wrap { overflow: hidden; } #tl { display: block; }
 @media (max-width: 1000px) {
-  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "image" "controls" "console" "gpio" "timeline" "isp"; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "image" "controls" "screen" "console" "gpio" "timeline" "isp"; }
   #term { height: 340px; }
 }
 [hidden] { display: none !important; }
@@ -113,3 +113,9 @@ footer .version { margin: .5rem 0 16px; text-align: center; font-size: 14px; col
 footer .version a { color: #6c757d; text-decoration: none; }
 footer .version a:hover, footer .version a:focus { color: #565e64; text-decoration: none; }
 .hint { margin: 0 0 8px; color: var(--dim); font-size: 12px; }
+#scr-view { position: relative; display: grid; place-items: center; background: var(--term-bg); border: 1px solid var(--line); border-radius: 6px; min-height: 160px; overflow: hidden; }
+#scr-canvas { display: block; width: 100%; height: auto; max-height: 62vh; object-fit: contain; }
+#scr-note { margin: 0; padding: 24px 16px; text-align: center; color: #c9cfdb; max-width: 60ch; }
+#scr-view canvas:not([hidden]) + #scr-note { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: rgba(0,0,0,.6); }
+#scr-info { margin: 6px 0 0; font: 12px ui-monospace, monospace; }
+@media (max-width: 600px) { #screen .card-head label { flex: 1 1 40%; } #screen .card-head select { flex: 1; } }
