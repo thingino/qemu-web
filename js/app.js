@@ -471,6 +471,8 @@ $('srv-connect').onclick = connectRemote;
 for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') connectRemote(); });
 for (const id of ['srv-host', 'srv-token']) $(id).addEventListener('input', () => { remoteOk = false; srvState('not connected'); syncLists(); });
 $('backend').onchange = (e) => {
+  // a backend that is not there (yet) cannot be picked, by script either: keep the current one
+  if (!backends[e.target.value]) { e.target.value = Object.keys(backends).find((k) => backends[k] === backend) || 'replay'; return; }
   backend.stop(true);
   $('srv-conn').hidden = $('srv-help').hidden = e.target.value !== 'remote';
   $('srv-label').hidden = e.target.value === 'replay';
