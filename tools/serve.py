@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native QEMU server for the qemu-web page. Python standard library only.
 
-  serve.py [--api-only] [--port 8099] [--bind 127.0.0.1] [--qemu PATH] [--images DIR]...
+  serve.py [--api-only] [--port 8099] [--bind 127.0.0.1] [--qemu PATH] [--images DIR]... [--scenes DIR]...
 
 Without --api-only it serves the page from this checkout as well, so the page and /api/
 share one origin ("Live (native)"). With --api-only only /api/ is served, for the public
@@ -13,6 +13,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 site = os.path.dirname(here)
 sys.path.insert(0, here)
 import native
+import screen
 import security
 
 MAX_UPLOAD = 512 << 20
@@ -27,6 +28,8 @@ def parse_args(argv=None):
     ap.add_argument("--qemu", default="qemu-system-mipsel", help="qemu-system-mipsel binary (default: from PATH)")
     ap.add_argument("--images", action="append", metavar="DIR", default=[],
                     help="directory of firmware .bin images to offer in the page (repeatable; default: images/ in the checkout)")
+    ap.add_argument("--scenes", action="append", metavar="DIR", default=[],
+                    help="directory of .y4m videos the page may offer as the sensor's picture (repeatable)")
     ap.add_argument("--allow-origin", action="append", metavar="ORIGIN", default=[],
                     help="also accept this page origin, e.g. https://qemu.example.org (repeatable)")
     ap.add_argument("--allow-host", action="append", metavar="NAME", default=[],
@@ -35,6 +38,10 @@ def parse_args(argv=None):
     ap.add_argument("--cert", help="TLS certificate (PEM)")
     ap.add_argument("--key", help="TLS private key (PEM)")
     return ap.parse_args(argv)
+
+
+def flag(v):
+    return v is True or str(v).lower() in ("1", "true", "on")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -79,6 +86,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return
             if method == "GET" and route == "/api/status":
                 return self.json(session.status())
+            if method == "GET" and route == "/api/scenes":
+                return self.json([{"id": i["id"], "size": i["size"]} for i in native.list_scenes()])
+            if method == "GET" and route == "/api/screen/sources":
+                scr = session.screen
+                if not scr:
+                    return self.json({"state": session.state, "tap": False, "sources": []})
+                return self.json(scr.sources())
+            if method == "GET" and route == "/api/screen/stream":
+                return self.screen_stream(session, q)
             if method == "GET" and route in ("/api/uart", "/api/gpio", "/api/tcu", "/api/pwm", "/api/isp"):
                 return self.sse(getattr(session, route[5:]), route == "/api/uart")
             if method == "POST" and route == "/api/bootrom":
@@ -102,7 +118,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 session.start(data, req.get("machine", ""), req.get("variant") or "", name,
                               req.get("sensor") or "", req.get("bus") or "", req.get("bootpins") or "",
                               req.get("wifi") or "", req.get("ssid") or "", req.get("psk") or "",
-                              bool(req.get("isp")))
+                              flag(req.get("isp")), tap=flag(req.get("tap")), scene=req.get("scene") or "",
+                              info=flag(req.get("info")), sensor2=req.get("sensor2") or "", bus2=req.get("bus2") or "")
                 return self.json(session.status())
             if method == "POST" and route == "/api/uart":
                 session.write_uart(body)
@@ -128,6 +145,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def screen_stream(self, session, q):
+        scr = session.screen
+        if not scr:
+            return self.json({"error": "no session"}, 409)
+        try:
+            width = min(max(int(q.get("w", 1280)), 160), 3840)
+            fps = min(max(float(q.get("fps", 12)), 1), 30)
+        except ValueError:
+            return self.json({"error": "bad w or fps"}, 400)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        self.connection.settimeout(15)    # a viewer that stops reading is dropped, not waited for
+
+        def write(b):
+            self.wfile.write(b)
+            self.wfile.flush()
+        try:
+            screen.frames(session, scr, q.get("src", ""), width, fps, write)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            pass
 
     def sse(self, stream, binary):
         self.send_response(200)
@@ -290,6 +329,7 @@ def announce(args, scheme, token, origins):
 def main():
     args = parse_args()
     native.QEMU = args.qemu
+    native.SCENE_DIRS = args.scenes
     native.IMAGE_DIRS = args.images or ([os.path.join(site, "images")] if os.path.isdir(os.path.join(site, "images")) else [])
     if not shutil.which(args.qemu):
         print(f"warning: {args.qemu} not found; Start will fail until --qemu points at a qemu-system-mipsel", file=sys.stderr)

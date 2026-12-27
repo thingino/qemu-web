@@ -2,10 +2,12 @@
 Stdlib only. Runs qemu-system-mipsel with the fork's Ingenic machines; one session at a
 time, started from an image the page uploads or one found in the image directories."""
 import atexit, base64, json, os, re, shutil, signal, socket, subprocess, tempfile, threading, time
+import screen
 
 # set by serve.py from --qemu and --images
 QEMU = "qemu-system-mipsel"
 IMAGE_DIRS = []
+SCENE_DIRS = []
 RAM_MB = {"ingenic-t10": 64, "ingenic-t20": 128, "ingenic-t21": 64, "ingenic-t23": 64,
           "ingenic-t30": 128, "ingenic-t31": 128, "ingenic-t32": 256, "ingenic-t33": 256,
           "ingenic-t40": 256, "ingenic-t41": 256, "ingenic-a1": 256}
@@ -40,12 +42,41 @@ def image_path(image_id):
     return None
 
 
+def list_scenes():
+    """Each *.y4m in the scene directories (--scenes); the id is "<directory name>/<file>"."""
+    out = []
+    for d in SCENE_DIRS:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            path = os.path.join(d, n)
+            if n.endswith(".y4m") and os.path.isfile(path):
+                out.append({"id": f"{os.path.basename(os.path.normpath(d))}/{n}", "size": os.path.getsize(path), "path": path})
+    return out
+
+
+def scene_path(scene_id):
+    for s in list_scenes():
+        if s["id"] == scene_id:
+            return s["path"]
+    return None
+
+
 def soc_device(machine):
     return {"ingenic-t40": "ingenic-t40", "ingenic-t41": "ingenic-t40", "ingenic-a1": "ingenic-a1"}.get(machine, "ingenic-t31")
 
 
 def sfc_device(machine):
     return "ingenic-a1-sfc" if machine in ("ingenic-t40", "ingenic-t41", "ingenic-a1") else "ingenic-t31-sfc"
+
+
+def screen_dumps(d):
+    try:
+        return [n for n in os.listdir(d) if n.startswith("screen-")]
+    except OSError:
+        return []
 
 
 class Stream:
@@ -141,6 +172,8 @@ class Session:
         self.info = {}
         self.log = None
         self.socks = None
+        self.screen = None
+        self.tap_dir = None
         atexit.register(self.stop)
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, self._on_signal)
@@ -149,7 +182,8 @@ class Session:
         self.stop()
         raise SystemExit(0)
 
-    def start(self, data, machine, variant, name, sensor="", bus="", bootpins="", wifi="", ssid="", psk="", isp=False):
+    def start(self, data, machine, variant, name, sensor="", bus="", bootpins="", wifi="", ssid="", psk="", isp=False,
+              tap=False, scene="", info=False, sensor2="", bus2=""):
         with self.lock:
             self.stop()
             if not shutil.which(QEMU):
@@ -162,6 +196,15 @@ class Session:
                 raise ValueError("bad sensor or bus")
             if bootpins and not re.fullmatch(r"0x[0-9a-f]{8}", bootpins):
                 raise ValueError("bad boot pins")
+            if sensor2 and not (re.fullmatch(r"[a-z0-9]+", sensor2) and re.fullmatch(r"i2c[0-3]", bus2) and sensor):
+                raise ValueError("bad second sensor or bus")
+            scene_file = ""
+            if scene:
+                scene_file = scene_path(scene)
+                if not scene_file:
+                    raise ValueError("unknown scene")
+                if not sensor:
+                    raise ValueError("a scene needs a sensor")
             if wifi and not (re.fullmatch(r"[a-z0-9-]{3,24}", wifi) and 0 < len(ssid) <= 32
                              and (not psk or 8 <= len(psk) <= 63) and (ssid + psk).isprintable()):
                 raise ValueError("bad Wi-Fi chip, SSID or password")
@@ -170,7 +213,7 @@ class Session:
             self.isp = Stream(cap=ISP_CAP)
             self.gen += 1
             self.state, self.error, self.active = "starting", "", None
-            self.info = {"machine": machine, "variant": variant, "image": name}
+            self.info = {"machine": machine, "variant": variant, "image": name, "tap": bool(tap)}
             base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
             self.dir = tempfile.mkdtemp(prefix="qemu-web-", dir=base)
             p = lambda leaf: os.path.join(self.dir, leaf)
@@ -189,8 +232,18 @@ class Session:
                 argv += ["-chardev", f"socket,id=uart{n},path={p(f'uart{n}.sock')},server=on,wait=off",
                          "-serial", f"chardev:uart{n}"]
             argv += ["-m", f"{RAM_MB[machine]}M"]
-            if sensor:
-                argv += ["-device", f"image-sensor,model={sensor},bus={bus},stamp=on"]
+            for model, sbus in ((sensor, bus), (sensor2, bus2)):
+                if model:
+                    dev = f"image-sensor,model={model},bus={sbus},stamp=on"
+                    if scene_file:
+                        dev += ",scene=" + scene_file.replace(",", ",,")
+                    argv += ["-device", dev + (",info=on" if info else "")]
+            tap_dir = None
+            if tap:
+                # FIFOs in the private directory: QEMU writes one only while a reader has it open
+                tap_dir = p("tap")
+                screen.make_tap(tap_dir)
+                argv += screen.tap_args(machine, tap_dir)
             if self.bootrom:
                 with open(p("bootrom.bin"), "wb") as f:
                     f.write(self.bootrom)
@@ -223,6 +276,8 @@ class Session:
                 self.state, self.error = "error", str(e)
                 raise RuntimeError(f"could not run {QEMU}: {e}") from e
             self.info["pid"] = self.proc.pid
+            self.tap_dir = tap_dir
+            self.screen = screen.Screen(self, tap_dir, self.dir, [m for m in (sensor, sensor2) if m], machine)
             gen = self.gen
             threading.Thread(target=self._run, args=(gen, self.proc, self.uart, [("gpio.jsonl", self.gpio), ("tcu.jsonl", self.tcu), ("pwm.jsonl", self.pwm), ("isp.log", self.isp)], self.dir), daemon=True).start()
 
@@ -237,7 +292,10 @@ class Session:
             t0 = time.time()
             while not os.path.exists(p("qmp")):
                 if proc.poll() is not None:
-                    return self._fail(gen, "QEMU exited: " + self._qemu_log(d))
+                    log = self._qemu_log(d)
+                    if "x-frame-tap" in log:
+                        return self._fail(gen, "this QEMU has no frame tap (ingenic-0.7.44 or later has it): untick Screen tap and Start again. " + log[-200:])
+                    return self._fail(gen, "QEMU exited: " + log)
                 if time.time() - t0 > 20:
                     return self._fail(gen, "QEMU did not start")
                 time.sleep(0.05)
@@ -352,6 +410,7 @@ class Session:
             proc, d, qmp = self.proc, self.dir, self.qmp
             self.proc = self.dir = self.qmp = None
             self.socks = None
+            tap_dir, self.tap_dir, self.screen = self.tap_dir, None, None
             if self.state not in ("idle",):
                 self.state = "stopped" if self.state != "error" else "error"
         if qmp:
@@ -370,8 +429,10 @@ class Session:
                 if self.log:
                     self.log.close()
                     self.log = None
+        if tap_dir:
+            screen.remove_tap(tap_dir)
         if d:
-            for leaf in ("flash.bin", "qmp", "uart0.sock", "uart1.sock", "gpio.jsonl", "tcu.jsonl", "pwm.jsonl", "isp.log", "bootrom.bin", "qemu.log"):
+            for leaf in ("flash.bin", "qmp", "uart0.sock", "uart1.sock", "gpio.jsonl", "tcu.jsonl", "pwm.jsonl", "isp.log", "bootrom.bin", "qemu.log", *screen_dumps(d)):
                 try:
                     os.unlink(os.path.join(d, leaf))
                 except OSError:
