@@ -121,7 +121,7 @@ try {
   // closing the tab: nothing reads the FIFOs and the server's QEMU is not asked for pictures
   await page.click('#scr-toggle');
   await sleep(1500);
-  const tapState = await page.evaluate(async () => (await fetch('api/screen/sources')).json());
+  const tapState = await page.evaluate(async () => (await fetch('api/screen/sources', { headers: { 'X-Auth-Token': 'smoke-token' } })).json());
   const a = writes();
   await sleep(2000);
   ok(writes() === a, `tab closed: the fake QEMU wrote no frame in 2 s (${a} written while open)`);
