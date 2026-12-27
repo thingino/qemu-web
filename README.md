@@ -119,6 +119,43 @@ Security: the server runs QEMU for whoever may call it.
   clear text over http; on an untrusted network use `--cert` and `--key` for https
   (then the page needs the certificate trusted).
 
+## Screen
+
+With the Local server (and "Live (native)", which is the same server) the Screen card shows
+what the machine would put on a screen: the picture of an ISP channel (the camera's main
+and sub streams, one pair for each sensor) or a display output (the A1's HDMI, the LCD of
+a part that has one). Pick a source while the guest runs, a rate (5 to 20 a second) and
+the width the server scales to; Still saves the picture shown as a PNG. The list shows
+only what the machine has and marks a source "(no video yet)" until it has made a picture.
+Input (mouse, keyboard) is not part of it. The card is closed by default and costs
+nothing closed: nothing reads the guest's pictures until it is opened.
+
+- ISP: the fork's frame tap (`x-frame-tap`, ingenic-0.7.44 or later). It can only be set
+  when QEMU starts, so the start form has a "Screen tap" box (on by default; it takes
+  effect at the next Start). The server makes a directory of FIFOs in the session's private
+  directory (mode 0700, under `$XDG_RUNTIME_DIR`); QEMU writes a FIFO only while something
+  has it open and drops a frame nobody has taken, so with the card closed the tap renders
+  and copies nothing, and the guest never waits. A picture is taken by opening the FIFO,
+  reading the next frame and closing it, so it is always the newest and never a queue.
+  The server shrinks a picture much wider than the chosen width by a power of two (2x2
+  averaging, no library) and sends planar YUV; the page converts and draws it on a canvas.
+- Display: a QMP `screendump` of the graphic console into the same private directory, sent
+  as RGB. Only the Local server's own QEMU is asked, over the socket it already has.
+- Transport: one `fetch` stream per viewer, `/api/screen/stream`, with the same origin
+  rules, `Host` check and token as the other endpoints; `/api/screen/sources` lists the
+  sources. No new port, no WebSocket, no VNC socket, no library. There is no scene or
+  display data in the browser-run modes: the card says so.
+- Scene and extras in the start form (Local server only): "Scene" makes the sensor see a
+  `.y4m` video (YUV4MPEG2, 4:2:0) instead of the test bars; the server offers only
+  the `.y4m` files in directories it was given with `--scenes DIR`, so the page never
+  names a path. "Info text" writes the SoC, sensor, size, rates and exposure over the
+  sensor's picture. "Sensor 2" adds a second image sensor (its own ISP pipeline entries).
+  Make a scene with `ffmpeg -i clip.mp4 -vf fps=25,scale=1920:1080 -pix_fmt yuv420p clip.y4m`.
+
+The smoke test `tests/smoke/screen.mjs` runs the whole card in headless Chrome against
+`tools/serve.py` with a stand-in for QEMU (`fake-qemu.py`) that serves known pictures through
+the same FIFOs, QMP answers and screendumps: `cd tests/smoke && npm ci && node screen.mjs`.
+
 ## Running it locally
 
 Any static server works, for example `python3 -m http.server`, then open
