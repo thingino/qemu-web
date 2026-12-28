@@ -406,7 +406,11 @@ class Screen:
         multi = len(self.sensors) > 1
         sensor = self.sensors[s.pipe] if s.pipe < len(self.sensors) else ""
         chan = f"channel {s.chan}" + (f" ({CHAN_NAMES[s.chan]})" if s.chan < len(CHAN_NAMES) else "")
-        who = f"{sensor or 'pipe ' + str(s.pipe)}: " if multi or s.pipe else ""
+        if multi and sensor:
+            # two sensors can be the same model (the QC5's two OS02N10): tell them by number
+            who = f"sensor {s.pipe + 1} ({sensor}): "
+        else:
+            who = f"{sensor or 'pipe ' + str(s.pipe)}: " if multi or s.pipe else ""
         return f"ISP {who}{chan}"
 
     def sources(self, refresh=True):
