@@ -149,12 +149,15 @@ nothing closed: nothing reads the guest's pictures until it is opened.
   `.y4m` video (YUV4MPEG2, 4:2:0) instead of the test bars; the server offers only
   the `.y4m` files in directories it was given with `--scenes DIR`, so the page never
   names a path. "Info text" writes the SoC, sensor, size, rates and exposure over the
-  sensor's picture. "Sensor 2" adds a second image sensor (its own ISP pipeline entries).
+  sensor's picture. "Sensor 2" adds a second image sensor as video input 1; the camera takes both (QEMU ingenic-0.7.48 or later
+  gives each sensor's pictures its own sources, "sensor 1" and "sensor 2"; earlier ones mix them in one).
   Make a scene with `ffmpeg -i clip.mp4 -vf fps=25,scale=1920:1080 -pix_fmt yuv420p clip.y4m`.
 
 The smoke test `tests/smoke/screen.mjs` runs the whole card in headless Chrome against
 `tools/serve.py` with a stand-in for QEMU (`fake-qemu.py`) that serves known pictures through
 the same FIFOs, QMP answers and screendumps: `cd tests/smoke && npm ci && node screen.mjs`.
+`two-sensors.mjs` runs the same card with the fork's real QEMU and the okam QC5 image (two OS02N10):
+`QEMU=... IMAGE=... node two-sensors.mjs`.
 
 ## Running it locally
 
