@@ -232,9 +232,11 @@ class Session:
                 argv += ["-chardev", f"socket,id=uart{n},path={p(f'uart{n}.sock')},server=on,wait=off",
                          "-serial", f"chardev:uart{n}"]
             argv += ["-m", f"{RAM_MB[machine]}M"]
-            for model, sbus in ((sensor, bus), (sensor2, bus2)):
+            for model, sbus, inp in ((sensor, bus, 0), (sensor2, bus2, 1)):
                 if model:
                     dev = f"image-sensor,model={model},bus={sbus},stamp=on"
+                    if inp:
+                        dev += f",input={inp}"
                     if scene_file:
                         dev += ",scene=" + scene_file.replace(",", ",,")
                     argv += ["-device", dev + (",info=on" if info else "")]
@@ -328,7 +330,9 @@ class Session:
             for _, stream in files:
                 stream.close()
         except Exception as e:  # noqa: BLE001 - reported to the page
-            self._fail(gen, str(e))
+            # QEMU's own words, if it is the one that went away: a refused QMP socket says nothing
+            log = self._qemu_log(d) if proc.poll() is not None else ""
+            self._fail(gen, "QEMU exited: " + log if log else str(e))
 
     @staticmethod
     def _qemu_log(d):
