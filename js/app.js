@@ -271,7 +271,7 @@ fetch('core/VERSION', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : ''))
   const tag = /^tag (ingenic-[\w.-]+)$/m.exec(t)?.[1];
   if (!tag) return;
   const a = $('core-src');
-  a.href = `https://github.com/gtxaspec/qemu/tree/${tag}`;
+  a.href = `https://github.com/thingino/qemu/tree/${tag}`;
   a.textContent = `QEMU source (${tag})`;
 }).catch(() => {});
 

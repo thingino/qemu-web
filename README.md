@@ -47,7 +47,7 @@ use in the tab.
 The page code is MIT licensed (see `LICENSE`). xterm.js is MIT (`vendor/`).
 
 QEMU is GPL-2.0-or-later. The binaries in `core/` are built from the thingino QEMU
-fork, https://github.com/gtxaspec/qemu, at the release tag recorded in `core/VERSION`
+fork, https://github.com/thingino/qemu, at the release tag recorded in `core/VERSION`
 (the page's footer links that tag's source). The build is described in the section
 "Building for WebAssembly" of the fork's `contrib/ingenic/README.md`. The WebAssembly TCG
 backend in it is Kohei Tokunaga's "wasm: Add Wasm TCG backend based on wasm64" series
@@ -75,7 +75,7 @@ sensors and pin drives, and everything the page shows (console, GPIO, ISP) works
 does with the WebAssembly backend.
 
 1. Get `qemu-system-mipsel` from the fork's releases,
-   https://github.com/gtxaspec/qemu/releases (Linux, macOS and Windows builds).
+   https://github.com/thingino/qemu/releases (Linux, macOS and Windows builds).
 2. Start the server from this repository (Python 3, nothing to install):
 
    ```

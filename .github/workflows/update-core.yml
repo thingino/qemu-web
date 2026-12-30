@@ -1,6 +1,6 @@
 name: Update core
 
-# Follows the releases of gtxaspec/qemu: fetches the newest one's WebAssembly bundle
+# Follows the releases of thingino/qemu: fetches the newest one's WebAssembly bundle
 # into core/, boots it in headless Chrome beside the core on main, and opens (or
 # updates) one pull request, auto/core, with the numbers. A failed test leaves the
 # job red and opens nothing. Merging the pull request deploys the site (pages.yml).
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag of gtxaspec/qemu (empty: the newest)"
+        description: "Release tag of thingino/qemu (empty: the newest)"
         required: false
         default: ""
 
@@ -125,7 +125,7 @@ jobs:
           git add core/VERSION core/qemu-system-mipsel.js core/qemu-system-mipsel.wasm
           git commit -q -m "core: $NEW" -m "From the release's qemu-system-mipsel-wasm64.tar.gz, sha256 checked."
           {
-            echo "Core $OLD -> $NEW, from https://github.com/gtxaspec/qemu/releases/tag/$NEW"
+            echo "Core $OLD -> $NEW, from https://github.com/thingino/qemu/releases/tag/$NEW"
             echo
             echo "Booted in headless Chrome on one runner, the core on main first, then this one:"
             echo

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """update-core.py [--tag TAG] [--bundle FILE]: put a release of the QEMU fork's WebAssembly core into core/.
 
-Takes the newest release of gtxaspec/qemu (or TAG), downloads its
+Takes the newest release of thingino/qemu (or TAG), downloads its
 qemu-system-mipsel-wasm64.tar.gz, checks the SHA256SUMS inside it against the files,
 writes qemu-system-mipsel.js and .wasm to core/ and records the tag and both
 hashes in core/VERSION. Needs gh, unless --bundle names a local tar.gz.
@@ -92,7 +92,7 @@ def check(dest):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--tag", help="release tag (default: the newest)")
-    ap.add_argument("--repo", default="gtxaspec/qemu")
+    ap.add_argument("--repo", default="thingino/qemu")
     ap.add_argument("--core", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core"))
     ap.add_argument("--bundle", help="use this local %s instead of downloading (needs --tag)" % ASSET)
     a = ap.parse_args()
