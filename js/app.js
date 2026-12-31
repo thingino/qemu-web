@@ -268,7 +268,7 @@ $('load-url').onclick = async () => {
 
 // the core's release tag, from core/VERSION: the source link names it
 fetch('core/VERSION', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : '')).then((t) => {
-  const tag = /^tag (ingenic-[\w.-]+)$/m.exec(t)?.[1];
+  const tag = /^tag ((?:ingenic|thingino)-[\w.-]+)$/m.exec(t)?.[1];
   if (!tag) return;
   const a = $('core-src');
   a.href = `https://github.com/thingino/qemu/tree/${tag}`;

@@ -58,9 +58,9 @@ def read_version(path):
 def newest_tag(repo):
     rels = json.loads(gh("release", "list", "-R", repo, "-L", "50",
                          "--json", "tagName,isDraft,isPrerelease,publishedAt"))
-    rels = [r for r in rels if r["tagName"].startswith("ingenic-") and not r["isDraft"] and not r["isPrerelease"]]
+    rels = [r for r in rels if r["tagName"].startswith(("ingenic-", "thingino-")) and not r["isDraft"] and not r["isPrerelease"]]
     if not rels:
-        die("no ingenic-* release in " + repo)
+        die("no ingenic-* or thingino-* release in " + repo)
     return max(rels, key=lambda r: r["publishedAt"])["tagName"]
 
 
